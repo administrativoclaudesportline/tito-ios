@@ -6,7 +6,7 @@ import Speech
 final class Oido {
     private let reconocedor: SFSpeechRecognizer? =
         SFSpeechRecognizer(locale: Locale(identifier: "es-CO")) ?? SFSpeechRecognizer(locale: Locale(identifier: "es-ES"))
-    private let motor = AVAudioEngine()
+    private var motor = AVAudioEngine()
     private var peticion: SFSpeechAudioBufferRecognitionRequest?
     private var tarea: SFSpeechRecognitionTask?
     private var silencio: DispatchWorkItem?
@@ -64,8 +64,10 @@ final class Oido {
         ultimo = ""
         terminado = false
 
+        // Motor nuevo cada vez: así toma el formato actual del micrófono.
+        motor = AVAudioEngine()
         let entrada = motor.inputNode
-        let formato = entrada.inputFormat(forBus: 0)
+        let formato = entrada.outputFormat(forBus: 0)
         guard formato.sampleRate > 0, formato.channelCount > 0 else {
             throw NSError(domain: "Tito", code: 2,
                           userInfo: [NSLocalizedDescriptionKey: "No pude usar el micrófono. Cierra otras apps que lo estén usando."])
