@@ -1,3 +1,4 @@
+import QuickLook
 import SwiftUI
 
 struct ContentView: View {
@@ -76,6 +77,7 @@ struct ContentView: View {
             }
         }
         .sheet(isPresented: $ajustes) { Ajustes().environmentObject(tito) }
+        .quickLookPreview($tito.archivoAbierto)
         .onAppear(perform: salirDeLaIsla)
         .onChange(of: escena) { _, nueva in
             if nueva == .active {
@@ -93,8 +95,9 @@ struct ContentView: View {
         case .saludo, .escuchando: return "hola"
         case .confirmar: return "confirmar"
         case .trabajando: return "trabajando"
-        case .listo: return "listo"
+        case .listo, .resultados: return "listo"
         case .error: return "error"
+        case .buscando: return "trabajando"
         }
     }
 
@@ -150,8 +153,25 @@ struct ContentView: View {
             }
             .padding(18)
             .background(RoundedRectangle(cornerRadius: 22).fill(Color.white.opacity(0.07)))
+        case .buscando:
+            HStack(spacing: 12) {
+                ProgressView().tint(TitoColor.menta)
+                Text("Buscando en la Z: y en tu PC…")
+                    .font(.footnote)
+                    .foregroundStyle(.white.opacity(0.6))
+            }
+        case .resultados:
+            ListaArchivos()
+            HStack(spacing: 10) {
+                BotonGrande(texto: "Hablar", icono: "mic.fill", claro: true) { tito.escuchar() }
+                BotonGrande(texto: "Listo", icono: "checkmark", claro: false) {
+                    tito.archivos = []
+                    tito.decir("¿Qué más hacemos?", fase: .saludo)
+                }
+            }
         default:
             BotonGrande(texto: "Hablar con Tito", icono: "mic.fill", claro: true) { tito.escuchar() }
+            BuscadorArchivo()
             ListaTareas()
         }
     }
@@ -323,5 +343,73 @@ struct Ajustes: View {
             .navigationTitle("Ajustes")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Cerrar") { cerrar() } } }
         }
+    }
+}
+
+struct BuscadorArchivo: View {
+    @EnvironmentObject var tito: TitoModelo
+    @State private var texto = ""
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.white.opacity(0.5))
+            TextField("Buscar un archivo en el PC", text: $texto)
+                .foregroundStyle(.white)
+                .submitLabel(.search)
+                .onSubmit {
+                    tito.buscarArchivo(texto)
+                    texto = ""
+                }
+        }
+        .padding(14)
+        .background(Capsule().fill(Color.white.opacity(0.08)))
+    }
+}
+
+struct ListaArchivos: View {
+    @EnvironmentObject var tito: TitoModelo
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 8) {
+                ForEach(tito.archivos) { a in
+                    Button { tito.traer(a) } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: a.icono)
+                                .font(.title3)
+                                .foregroundStyle(TitoColor.menta)
+                                .frame(width: 28)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(a.nombre)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.white)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                                Text(a.carpeta)
+                                    .font(.caption2)
+                                    .foregroundStyle(.white.opacity(0.45))
+                                    .lineLimit(1)
+                                    .truncationMode(.head)
+                                Text("\(a.tamanoTexto) · \(a.fecha)")
+                                    .font(.caption2)
+                                    .foregroundStyle(.white.opacity(0.45))
+                            }
+                            Spacer()
+                            if tito.trayendo == a.ruta {
+                                ProgressView().tint(TitoColor.menta)
+                            } else {
+                                Image(systemName: "arrow.down.circle")
+                                    .foregroundStyle(.white.opacity(0.5))
+                            }
+                        }
+                        .padding(12)
+                        .background(RoundedRectangle(cornerRadius: 16).fill(Color.white.opacity(0.07)))
+                    }
+                    .disabled(tito.trayendo != nil)
+                }
+            }
+        }
+        .frame(maxHeight: 340)
     }
 }
