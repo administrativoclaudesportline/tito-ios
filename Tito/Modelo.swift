@@ -9,6 +9,8 @@ enum Fase: Equatable {
     case trabajando
     case listo
     case error
+    case buscando
+    case resultados
 }
 
 /// El cerebro de Tito en el iPhone.
@@ -26,6 +28,9 @@ final class TitoModelo: ObservableObject {
     @Published var tareaActual = ""
     @Published var configurado = Puente.guardado != nil
     @Published var pidioEscuchar = false
+    @Published var archivos: [ArchivoPC] = []
+    @Published var archivoAbierto: URL?
+    @Published var trayendo: String? = nil
 
     private let escucha = Oido()
     private let sonidos = Sonidos()
@@ -108,6 +113,10 @@ final class TitoModelo: ObservableObject {
     private func entendi(_ texto: String) {
         guard !texto.isEmpty else {
             decir("No te escuché bien. Toca el micrófono e inténtalo otra vez.", fase: .saludo)
+            return
+        }
+        if Interprete.esBusqueda(texto) {
+            buscarArchivo(texto)
             return
         }
         Task {
@@ -210,6 +219,94 @@ final class TitoModelo: ObservableObject {
             try? await Task.sleep(nanoseconds: 12_000_000_000)
             if !ocupado {
                 mostrarEnIsla(estado: "hola", texto: "Tócame para hablar", progreso: 0, titulo: "Tito")
+            }
+        }
+    }
+
+    // MARK: - Archivos del PC
+
+    func buscarArchivo(_ texto: String) {
+        guard let puente = Puente.guardado else {
+            decir("Primero conéctame con el PC (toca el engranaje).", fase: .error)
+            return
+        }
+        let limpio = texto.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !limpio.isEmpty else { return }
+        archivos = []
+        decir("Buscando «\(limpio)» en tu PC…", fase: .buscando)
+        Task {
+            do {
+                let r: RespuestaOrden = try await puente.pedir("/buscar", metodo: "POST", cuerpo: ["texto": limpio])
+                for _ in 0..<120 {
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                    let p: PedidoBusqueda = try await puente.pedir("/pedido/\(r.id)")
+                    if p.estado == "listo" {
+                        archivos = p.resultado ?? []
+                        if archivos.isEmpty {
+                            decir(p.mensaje?.isEmpty == false ? p.mensaje! : "No encontré archivos con ese nombre.", fase: .saludo)
+                        } else {
+                            let extra = (p.mensaje ?? "").isEmpty ? "" : " " + (p.mensaje ?? "")
+                            decir("Encontré \(archivos.count). Toca el que quieres.\(extra)", fase: .resultados)
+                        }
+                        return
+                    }
+                    if p.estado == "error" {
+                        decir(p.mensaje ?? "No pude buscar.", fase: .error)
+                        return
+                    }
+                }
+                decir("El PC se demoró mucho buscando. Intenta con otro nombre.", fase: .error)
+            } catch {
+                decir("No pude buscar: \(error.localizedDescription)", fase: .error)
+            }
+        }
+    }
+
+    func traer(_ archivo: ArchivoPC) {
+        guard let puente = Puente.guardado, trayendo == nil else { return }
+        trayendo = archivo.ruta
+        mensaje = "Trayendo «\(archivo.nombre)»…"
+        sonidos.mantenerDespierto(true)
+        Task {
+            defer {
+                trayendo = nil
+                sonidos.mantenerDespierto(false)
+            }
+            do {
+                let r: RespuestaOrden = try await puente.pedir("/pedir-archivo", metodo: "POST", cuerpo: ["ruta": archivo.ruta])
+                var listo = false
+                for _ in 0..<180 {
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                    let p: PedidoArchivo = try await puente.pedir("/pedido/\(r.id)")
+                    if p.estado == "listo" { listo = true; break }
+                    if p.estado == "error" {
+                        decir(p.mensaje ?? "No pude traer el archivo.", fase: .resultados)
+                        return
+                    }
+                }
+                guard listo else {
+                    decir("El PC se demoró mucho enviando el archivo.", fase: .resultados)
+                    return
+                }
+                var datos: Data? = nil
+                for _ in 0..<15 {
+                    datos = try await puente.descargar(r.id)
+                    if datos != nil { break }
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                }
+                guard let datos else {
+                    decir("El archivo no llegó. Intenta otra vez.", fase: .resultados)
+                    return
+                }
+                let carpeta = FileManager.default.temporaryDirectory.appendingPathComponent("Tito", isDirectory: true)
+                try? FileManager.default.createDirectory(at: carpeta, withIntermediateDirectories: true)
+                let destino = carpeta.appendingPathComponent(archivo.nombre)
+                try? FileManager.default.removeItem(at: destino)
+                try datos.write(to: destino)
+                decir("¡Aquí está! Puedes verlo o compartirlo.", fase: .resultados)
+                archivoAbierto = destino
+            } catch {
+                decir("No pude traer el archivo: \(error.localizedDescription)", fase: .resultados)
             }
         }
     }
