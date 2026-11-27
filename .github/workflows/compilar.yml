@@ -6,7 +6,7 @@ on:
 
 jobs:
   compilar:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     steps:
       - name: Descargar el código
         uses: actions/checkout@v4
