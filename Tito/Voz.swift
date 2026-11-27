@@ -13,6 +13,7 @@ final class Oido {
     private var limite: DispatchWorkItem?
     private var ultimo = ""
     private var terminado = true
+    private var tapPuesto = false
 
     /// Texto mientras habla.
     var alParcial: ((String) -> Void)?
@@ -20,13 +21,30 @@ final class Oido {
     var alTerminar: ((String) -> Void)?
 
     static func pedirPermisos() async -> Bool {
-        let voz: Bool = await withCheckedContinuation { c in
-            SFSpeechRecognizer.requestAuthorization { estado in
-                c.resume(returning: estado == .authorized)
+        let voz: Bool
+        switch SFSpeechRecognizer.authorizationStatus() {
+        case .authorized: voz = true
+        case .notDetermined:
+            voz = await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
+                DispatchQueue.main.async {
+                    SFSpeechRecognizer.requestAuthorization { estado in
+                        c.resume(returning: estado == .authorized)
+                    }
+                }
             }
+        default: voz = false
         }
-        let microfono = await AVAudioApplication.requestRecordPermission()
-        return voz && microfono
+        guard voz else { return false }
+        switch AVAudioApplication.shared.recordPermission {
+        case .granted: return true
+        case .undetermined:
+            return await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
+                DispatchQueue.main.async {
+                    AVAudioApplication.requestRecordPermission { ok in c.resume(returning: ok) }
+                }
+            }
+        default: return false
+        }
     }
 
     func empezar() throws {
@@ -47,11 +65,15 @@ final class Oido {
         terminado = false
 
         let entrada = motor.inputNode
-        let formato = entrada.outputFormat(forBus: 0)
-        entrada.removeTap(onBus: 0)
+        let formato = entrada.inputFormat(forBus: 0)
+        guard formato.sampleRate > 0, formato.channelCount > 0 else {
+            throw NSError(domain: "Tito", code: 2,
+                          userInfo: [NSLocalizedDescriptionKey: "No pude usar el micrófono. Cierra otras apps que lo estén usando."])
+        }
         entrada.installTap(onBus: 0, bufferSize: 1024, format: formato) { buffer, _ in
             nueva.append(buffer)
         }
+        tapPuesto = true
         motor.prepare()
         try motor.start()
 
@@ -103,7 +125,10 @@ final class Oido {
 
     private func detenerMotor() {
         if motor.isRunning { motor.stop() }
-        motor.inputNode.removeTap(onBus: 0)
+        if tapPuesto {
+            motor.inputNode.removeTap(onBus: 0)
+            tapPuesto = false
+        }
         peticion?.endAudio()
         tarea?.cancel()
         peticion = nil
