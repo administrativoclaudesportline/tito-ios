@@ -128,8 +128,12 @@ final class TitoModelo: ObservableObject {
         guard let puente = Puente.guardado else { pcConectado = nil; return }
         do {
             let estado: EstadoPC = try await puente.pedir("/estado-pc")
+            let cambiaron = estado.tareas != tareas
             tareas = estado.tareas
             pcConectado = estado.conectado
+            if cambiaron && !ocupado && actividad != nil {
+                mostrarEnIsla()
+            }
         } catch {
             pcConectado = false
         }
@@ -215,15 +219,22 @@ final class TitoModelo: ObservableObject {
     /// Muestra (o actualiza) a Tito en la isla dinámica.
     func mostrarEnIsla(estado: String = "hola", texto: String = "Tócame para hablar",
                        progreso: Double = 0, titulo: String = "Tito", alerta: Bool = false, renovar: Bool = false) {
+        let nombres = Array(tareas.prefix(2).map { $0.nombre })
         let contenido = ActivityContent(
-            state: TitoAtributos.ContentState(estado: estado, mensaje: texto, progreso: progreso),
+            state: TitoAtributos.ContentState(estado: estado, mensaje: texto, progreso: progreso,
+                                              titulo: titulo, tareas: nombres),
             staleDate: nil)
         Task {
-            if renovar, let vieja = actividad {
-                await vieja.end(nil, dismissalPolicy: .immediate)
+            if renovar {
+                for vieja in Activity<TitoAtributos>.activities {
+                    await vieja.end(nil, dismissalPolicy: .immediate)
+                }
                 actividad = nil
             }
-            if let a = actividad, a.activityState == .active, a.attributes.titulo == titulo {
+            if actividad?.activityState != .active {
+                actividad = Activity<TitoAtributos>.activities.first { $0.activityState == .active }
+            }
+            if let a = actividad {
                 if alerta {
                     let aviso = AlertConfiguration(title: "Tito", body: "\(texto)", sound: .default)
                     await a.update(contenido, alertConfiguration: aviso)
@@ -232,13 +243,18 @@ final class TitoModelo: ObservableObject {
                 }
                 return
             }
-            // Cambió la tarea (o no había): se reemplaza la actividad.
-            for vieja in Activity<TitoAtributos>.activities {
-                await vieja.end(nil, dismissalPolicy: .immediate)
-            }
             guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
-            actividad = try? Activity.request(attributes: TitoAtributos(titulo: titulo), content: contenido, pushType: nil)
+            actividad = try? Activity.request(attributes: TitoAtributos(titulo: "Tito"), content: contenido, pushType: nil)
         }
+    }
+
+    /// Lo llama el botón de una tarea en la isla dinámica (sin abrir la app).
+    func ejecutarDesdeIsla(_ nombre: String) async {
+        if tareas.isEmpty { await refrescarPC() }
+        let tarea = tareas.first { $0.nombre == nombre } ?? TareaPC(nombre: nombre, frases: nil)
+        ejecutar(tarea)
+        // Da tiempo a que la orden salga hacia el PC antes de que iOS duerma la app.
+        try? await Task.sleep(nanoseconds: 4_000_000_000)
     }
 
     func quitarDeIsla() {
