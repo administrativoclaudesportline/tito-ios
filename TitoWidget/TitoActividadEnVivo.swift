@@ -11,7 +11,7 @@ struct TitoActividadEnVivo: Widget {
                 CaraTito(estado: context.state.estado)
                     .frame(width: 48, height: 48)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(context.attributes.titulo)
+                    Text(context.state.titulo ?? context.attributes.titulo)
                         .font(.caption)
                         .foregroundStyle(.white.opacity(0.6))
                     Text(context.state.mensaje)
@@ -21,6 +21,8 @@ struct TitoActividadEnVivo: Widget {
                     if context.state.estado == "trabajando" {
                         ProgressView(value: context.state.progreso)
                             .tint(TitoColor.menta)
+                    } else {
+                        BotonesTito(tareas: context.state.tareas ?? [])
                     }
                 }
                 Spacer(minLength: 0)
@@ -44,7 +46,7 @@ struct TitoActividadEnVivo: Widget {
                         .padding(.trailing, 4)
                 }
                 DynamicIslandExpandedRegion(.center) {
-                    Text(context.attributes.titulo)
+                    Text(context.state.titulo ?? context.attributes.titulo)
                         .font(.caption)
                         .foregroundStyle(.white.opacity(0.6))
                         .lineLimit(1)
@@ -58,6 +60,8 @@ struct TitoActividadEnVivo: Widget {
                         if context.state.estado == "trabajando" {
                             ProgressView(value: context.state.progreso)
                                 .tint(TitoColor.menta)
+                        } else {
+                            BotonesTito(tareas: context.state.tareas ?? [])
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -91,5 +95,43 @@ struct TitoActividadEnVivo: Widget {
         case "error": return "exclamationmark.triangle.fill"
         default: return "sparkles"
         }
+    }
+}
+
+/// Botones de la isla expandida: hablar con Tito o mandar una tarea al PC.
+struct BotonesTito: View {
+    var tareas: [String]
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Link(destination: URL(string: "tito://escuchar")!) {
+                Label("Hablar", systemImage: "mic.fill")
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(1)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(Capsule().fill(Color.white))
+                    .foregroundStyle(Color.black)
+            }
+            ForEach(Array(tareas.prefix(2)), id: \.self) { nombre in
+                Button(intent: EjecutarTareaIntent(nombre: nombre)) {
+                    Text(corto(nombre))
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(1)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(Capsule().fill(Color.white.opacity(0.16)))
+                        .foregroundStyle(TitoColor.menta)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    /// "PBI Conciliación Bancaria" -> "Conciliación Bancaria"
+    private func corto(_ nombre: String) -> String {
+        var n = nombre
+        if n.lowercased().hasPrefix("pbi ") { n = String(n.dropFirst(4)) }
+        return n
     }
 }
