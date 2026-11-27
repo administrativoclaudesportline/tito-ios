@@ -1,190 +1,327 @@
-import ActivityKit
 import SwiftUI
-import UIKit
 
-/// Guarda el identificador de la tarea en segundo plano.
-final class TareaFondo {
-    var id: UIBackgroundTaskIdentifier = .invalid
-}
-
-@MainActor
 struct ContentView: View {
-    @State private var actividad: Activity<TitoAtributos>?
-    @State private var estado = "hola"
-    @State private var mensaje = "¡Hola Rafa! ¿Qué hacemos?"
-    @State private var hablando = false
-    @State private var probando = false
-    @State private var aviso = ""
+    @EnvironmentObject var tito: TitoModelo
+    @Environment(\.scenePhase) private var escena
+
+    @State private var islaGrande = false
+    @State private var fuera = false
+    @State private var burbuja = false
+    @State private var ajustes = false
 
     var body: some View {
-        ZStack {
-            LinearGradient(colors: [Color(red: 0.02, green: 0.03, blue: 0.06), Color(red: 0.05, green: 0.09, blue: 0.14)],
-                           startPoint: .top, endPoint: .bottom)
-                .ignoresSafeArea()
+        GeometryReader { geo in
+            // Las coordenadas empiezan debajo de la zona segura: la isla queda "arriba" (y negativa).
+            let arriba = geo.safeAreaInsets.top
+            let islaY = -arriba * 0.5
+            let titoY = geo.size.height * 0.06
 
-            VStack(spacing: 28) {
-                Spacer(minLength: 10)
+            ZStack(alignment: .top) {
+                LinearGradient(colors: [Color(red: 0.02, green: 0.03, blue: 0.06),
+                                        Color(red: 0.05, green: 0.09, blue: 0.14)],
+                               startPoint: .top, endPoint: .bottom)
+                    .ignoresSafeArea()
 
-                // Tito grande, parpadeando y flotando
+                // Tito sale de la isla dinámica
                 TimelineView(.animation) { linea in
                     let t = linea.date.timeIntervalSinceReferenceDate
-                    let parpadeo = t.truncatingRemainder(dividingBy: 4.5) < 0.13 && estado == "hola"
-                    CaraTito(estado: estado,
+                    let parpadeo = t.truncatingRemainder(dividingBy: 4.5) < 0.13 && tito.fase == .saludo
+                    CaraTito(estado: estadoCara,
                              parpadeo: parpadeo,
-                             hablando: hablando && Int(t * 8) % 2 == 0,
+                             hablando: tito.hablando && Int(t * 8) % 2 == 0,
                              mirar: CGSize(width: sin(t * 0.7) * 0.6, height: cos(t * 0.5) * 0.4))
-                        .frame(width: 170, height: 170)
-                        .offset(y: sin(t * 1.8) * 6)
-                        .shadow(color: TitoColor.de(estado).opacity(0.25), radius: 30)
+                        .frame(width: 150, height: 150)
+                        .shadow(color: TitoColor.de(estadoCara).opacity(0.3), radius: 30)
+                        .offset(y: fuera ? sin(t * 1.8) * 5 : 0)
                 }
-                .frame(height: 200)
+                .scaleEffect(fuera ? 1 : 0.16)
+                .position(x: geo.size.width / 2, y: fuera ? titoY + 75 : islaY + 8)
+                .opacity(fuera ? 1 : 0.0)
 
-                // Burbuja
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Tito")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.6))
-                    Text(mensaje)
-                        .font(.title3.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .fixedSize(horizontal: false, vertical: true)
+                // La "isla" que se estira para dejar salir a Tito
+                Capsule()
+                    .fill(Color.black)
+                    .frame(width: islaGrande ? 210 : 126, height: islaGrande ? 58 : 37)
+                    .position(x: geo.size.width / 2, y: islaY + (islaGrande ? 10 : 0))
+                    .allowsHitTesting(false)
+
+                VStack(spacing: 18) {
+                    Spacer().frame(height: titoY + 160)
+
+                    if burbuja {
+                        Burbuja(texto: tito.mensaje, oido: tito.fase == .escuchando ? tito.oido : "")
+                            .transition(.scale(scale: 0.85, anchor: .top).combined(with: .opacity))
+                    }
+
+                    acciones
+                        .opacity(burbuja ? 1 : 0)
+
+                    Spacer(minLength: 0)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(22)
-                .background(
+                .padding(.horizontal, 20)
+
+                HStack {
+                    EstadoConexion(conectado: tito.pcConectado, configurado: tito.configurado)
+                    Spacer()
+                    Button { ajustes = true } label: {
+                        Image(systemName: "gearshape.fill")
+                            .font(.title3)
+                            .foregroundStyle(.white.opacity(0.55))
+                            .padding(10)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+                .opacity(burbuja ? 1 : 0)
+            }
+        }
+        .sheet(isPresented: $ajustes) { Ajustes().environmentObject(tito) }
+        .onAppear(perform: salirDeLaIsla)
+        .onChange(of: escena) { _, nueva in
+            if nueva == .active {
+                Task { await tito.refrescarPC() }
+                if tito.pidioEscuchar && burbuja { tito.escuchar() }
+            }
+        }
+        .onChange(of: tito.pidioEscuchar) { _, pide in
+            if pide && burbuja { tito.escuchar() }
+        }
+    }
+
+    private var estadoCara: String {
+        switch tito.fase {
+        case .saludo, .escuchando: return "hola"
+        case .confirmar: return "confirmar"
+        case .trabajando: return "trabajando"
+        case .listo: return "listo"
+        case .error: return "error"
+        }
+    }
+
+    private func salirDeLaIsla() {
+        guard !fuera else { return }
+        withAnimation(.easeOut(duration: 0.22)) { islaGrande = true }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 180_000_000)
+            withAnimation(.spring(response: 0.55, dampingFraction: 0.62)) { fuera = true }
+            try? await Task.sleep(nanoseconds: 240_000_000)
+            withAnimation(.easeInOut(duration: 0.3)) { islaGrande = false }
+            try? await Task.sleep(nanoseconds: 130_000_000)
+            withAnimation(.spring(response: 0.42, dampingFraction: 0.8)) { burbuja = true }
+            if !tito.ocupado { tito.mostrarEnIsla() }
+            await tito.refrescarPC()
+            if tito.fase == .saludo {
+                if tito.configurado {
+                    // Saluda y se queda escuchando, como cuando lo llamas en el PC.
+                    tito.decir("¡Hola Rafa! ¿Qué hacemos?")
+                    try? await Task.sleep(nanoseconds: 1_300_000_000)
+                    if tito.fase == .saludo { tito.escuchar() }
+                } else {
+                    tito.decir("¡Hola Rafa! Primero conéctame con tu PC (toca el engranaje).")
+                }
+            } else if tito.pidioEscuchar {
+                tito.escuchar()
+            }
+        }
+    }
+
+    // MARK: - Botones según lo que esté pasando
+
+    @ViewBuilder private var acciones: some View {
+        switch tito.fase {
+        case .escuchando:
+            BotonGrande(texto: "Listo", icono: "checkmark", claro: true) { tito.dejarDeEscuchar() }
+            OndasVoz()
+        case .confirmar(let tarea):
+            BotonGrande(texto: "Sí, hazlo", icono: "bolt.fill", claro: true) { tito.ejecutar(tarea) }
+            BotonGrande(texto: "No, otra cosa", icono: "xmark", claro: false) {
+                tito.decir("Ok. ¿Qué hacemos entonces?", fase: .saludo)
+            }
+        case .trabajando:
+            VStack(alignment: .leading, spacing: 10) {
+                Text(tito.tareaActual)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.6))
+                ProgressView(value: tito.progreso)
+                    .tint(TitoColor.menta)
+                Text("Puedes bloquear el celular: te aviso en la isla cuando termine.")
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.45))
+            }
+            .padding(18)
+            .background(RoundedRectangle(cornerRadius: 22).fill(Color.white.opacity(0.07)))
+        default:
+            BotonGrande(texto: "Hablar con Tito", icono: "mic.fill", claro: true) { tito.escuchar() }
+            ListaTareas()
+        }
+    }
+}
+
+// MARK: - Piezas
+
+struct Burbuja: View {
+    var texto: String
+    var oido: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Tito")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.white.opacity(0.55))
+            Text(texto)
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(.white)
+                .fixedSize(horizontal: false, vertical: true)
+            if !oido.isEmpty {
+                Text("“\(oido)”")
+                    .font(.body)
+                    .foregroundStyle(TitoColor.menta)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(22)
+        .background(
+            RoundedRectangle(cornerRadius: 30, style: .continuous)
+                .fill(Color.black)
+                .overlay(
                     RoundedRectangle(cornerRadius: 30, style: .continuous)
-                        .fill(Color.black)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 30, style: .continuous)
-                                .stroke(LinearGradient(colors: [.white.opacity(0.08), .white.opacity(0.45)],
-                                                       startPoint: .top, endPoint: .bottom), lineWidth: 1)
-                        )
-                        .shadow(color: .black.opacity(0.6), radius: 20, y: 10)
+                        .stroke(LinearGradient(colors: [.white.opacity(0.06), .white.opacity(0.4)],
+                                               startPoint: .top, endPoint: .bottom), lineWidth: 1)
                 )
-                .padding(.horizontal, 22)
+                .shadow(color: .black.opacity(0.6), radius: 20, y: 10)
+        )
+        .animation(.easeOut(duration: 0.2), value: texto)
+    }
+}
 
-                VStack(spacing: 12) {
-                    Button(action: probarIsla) {
-                        Label(probando ? "Probando…" : "Probar la isla dinámica", systemImage: "sparkles")
-                            .font(.headline)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 16)
-                            .background(Capsule().fill(Color.white))
-                            .foregroundStyle(.black)
-                    }
-                    .disabled(probando)
+struct BotonGrande: View {
+    var texto: String
+    var icono: String
+    var claro: Bool
+    var accion: () -> Void
 
-                    Button(action: terminar) {
-                        Text("Quitar a Tito de la isla")
-                            .font(.subheadline.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 14)
-                            .background(Capsule().fill(Color(white: 0.17)))
-                            .foregroundStyle(.white)
+    var body: some View {
+        Button(action: accion) {
+            Label(texto, systemImage: icono)
+                .font(.headline)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 16)
+                .background(Capsule().fill(claro ? Color.white : Color(white: 0.17)))
+                .foregroundStyle(claro ? Color.black : Color.white)
+        }
+    }
+}
+
+struct OndasVoz: View {
+    var body: some View {
+        TimelineView(.animation) { linea in
+            let t = linea.date.timeIntervalSinceReferenceDate
+            HStack(spacing: 5) {
+                ForEach(0..<9, id: \.self) { i in
+                    Capsule()
+                        .fill(TitoColor.menta)
+                        .frame(width: 5, height: 8 + 22 * abs(sin(t * 5 + Double(i) * 0.7)))
+                }
+            }
+            .frame(height: 34)
+        }
+    }
+}
+
+struct ListaTareas: View {
+    @EnvironmentObject var tito: TitoModelo
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if !tito.tareas.isEmpty {
+                Text("O toca una tarea")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.5))
+                ScrollView {
+                    VStack(spacing: 8) {
+                        ForEach(tito.tareas) { t in
+                            Button { tito.decir("¿Hago «\(t.nombre)»?", fase: .confirmar(t)) } label: {
+                                HStack {
+                                    Image(systemName: "bolt.horizontal.fill")
+                                        .foregroundStyle(TitoColor.menta)
+                                    Text(t.nombre)
+                                        .foregroundStyle(.white)
+                                        .multilineTextAlignment(.leading)
+                                    Spacer()
+                                }
+                                .padding(14)
+                                .background(RoundedRectangle(cornerRadius: 16).fill(Color.white.opacity(0.07)))
+                            }
+                        }
                     }
                 }
-                .padding(.horizontal, 22)
+                .frame(maxHeight: 260)
+            }
+        }
+        .padding(.top, 6)
+    }
+}
 
-                if !aviso.isEmpty {
-                    Text(aviso)
+struct EstadoConexion: View {
+    var conectado: Bool?
+    var configurado: Bool
+
+    var body: some View {
+        let (texto, color): (String, Color) = {
+            if !configurado { return ("Sin conectar", TitoColor.amarillo) }
+            switch conectado {
+            case .some(true): return ("PC conectado", TitoColor.verde)
+            case .some(false): return ("PC desconectado", TitoColor.rojo)
+            case .none: return ("Buscando PC…", .gray)
+            }
+        }()
+        return HStack(spacing: 6) {
+            Circle().fill(color).frame(width: 8, height: 8)
+            Text(texto).font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.7))
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(Capsule().fill(Color.white.opacity(0.08)))
+    }
+}
+
+struct Ajustes: View {
+    @EnvironmentObject var tito: TitoModelo
+    @Environment(\.dismiss) private var cerrar
+    @State private var url = UserDefaults.standard.string(forKey: Puente.claveURL) ?? ""
+    @State private var token = UserDefaults.standard.string(forKey: Puente.claveToken) ?? ""
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Conexión con el PC") {
+                    TextField("Dirección del puente", text: $url)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                    SecureField("Clave", text: $token)
+                }
+                Section {
+                    Button("Guardar y probar") {
+                        Puente.guardar(url: url, token: token)
+                        tito.configurado = !url.isEmpty && !token.isEmpty
+                        Task { await tito.refrescarPC() }
+                        cerrar()
+                    }
+                }
+                Section("Isla dinámica") {
+                    Button("Mostrar a Tito en la isla") { tito.mostrarEnIsla(renovar: true) }
+                    Button("Quitar a Tito de la isla", role: .destructive) { tito.quitarDeIsla() }
+                }
+                Section {
+                    Text("Di «Oye Siri, Tito» para llamarlo, o tócalo en la isla dinámica.")
                         .font(.footnote)
-                        .foregroundStyle(TitoColor.amarillo)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 30)
+                        .foregroundStyle(.secondary)
                 }
-                Spacer()
             }
+            .navigationTitle("Ajustes")
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Cerrar") { cerrar() } } }
         }
-    }
-
-    // MARK: - Isla dinámica
-
-    /// Simula una tarea: Tito sale en la isla, muestra el avance y avisa que terminó.
-    private func probarIsla() {
-        guard ActivityAuthorizationInfo().areActivitiesEnabled else {
-            aviso = "Activa las Actividades en vivo: Ajustes → Tito → Actividades en vivo."
-            return
-        }
-        aviso = "Bloquea el iPhone o sal de la app para ver a Tito en la isla."
-        probando = true
-        estado = "trabajando"
-        mensaje = "Actualizando el PBI de Conciliación Bancaria…"
-        hablar()
-
-        let atributos = TitoAtributos(titulo: "PBI Conciliación Bancaria")
-        let inicial = TitoAtributos.ContentState(estado: "trabajando", mensaje: "Abriendo Power BI…", progreso: 0.05)
-        do {
-            actividad = try Activity.request(attributes: atributos,
-                                             content: ActivityContent(state: inicial, staleDate: nil),
-                                             pushType: nil)
-        } catch {
-            aviso = "No pude mostrar la isla: \(error.localizedDescription)"
-            probando = false
-            return
-        }
-
-        // Pide unos segundos extra para seguir actualizando aunque salgas de la app
-        let tarea = TareaFondo()
-        tarea.id = UIApplication.shared.beginBackgroundTask {
-            UIApplication.shared.endBackgroundTask(tarea.id)
-        }
-
-        Task {
-            let pasos: [(String, Double)] = [("Actualizando los datos…", 0.3),
-                                             ("Guardando…", 0.6),
-                                             ("Publicando en Ventas Universal Street…", 0.85)]
-            for (texto, avance) in pasos {
-                try? await Task.sleep(nanoseconds: 3_000_000_000)
-                await actualizar(estado: "trabajando", mensaje: texto, progreso: avance)
-            }
-            try? await Task.sleep(nanoseconds: 3_000_000_000)
-            await actualizar(estado: "listo", mensaje: "¡Listo! El PBI quedó actualizado.", progreso: 1)
-            await MainActor.run {
-                estado = "listo"
-                mensaje = "¡Listo! El PBI quedó actualizado."
-                probando = false
-                hablar()
-            }
-            try? await Task.sleep(nanoseconds: 6_000_000_000)
-            await finalizar()
-            await MainActor.run {
-                estado = "hola"
-                mensaje = "¡Hola Rafa! ¿Qué hacemos?"
-            }
-            UIApplication.shared.endBackgroundTask(tarea.id)
-        }
-    }
-
-    private func actualizar(estado: String, mensaje: String, progreso: Double) async {
-        let contenido = TitoAtributos.ContentState(estado: estado, mensaje: mensaje, progreso: progreso)
-        await actividad?.update(ActivityContent(state: contenido, staleDate: nil))
-        await MainActor.run { self.mensaje = mensaje }
-    }
-
-    private func finalizar() async {
-        guard let actividad else { return }
-        let ultimo = TitoAtributos.ContentState(estado: "listo", mensaje: "¡Listo!", progreso: 1)
-        await actividad.end(ActivityContent(state: ultimo, staleDate: nil), dismissalPolicy: .immediate)
-        await MainActor.run { self.actividad = nil }
-    }
-
-    private func terminar() {
-        Task {
-            for a in Activity<TitoAtributos>.activities {
-                await a.end(nil, dismissalPolicy: .immediate)
-            }
-            await MainActor.run {
-                actividad = nil
-                probando = false
-                estado = "hola"
-                mensaje = "¡Hola Rafa! ¿Qué hacemos?"
-                aviso = ""
-            }
-        }
-    }
-
-    private func hablar() {
-        hablando = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { hablando = false }
     }
 }
