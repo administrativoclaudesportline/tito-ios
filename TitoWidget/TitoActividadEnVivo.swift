@@ -28,12 +28,13 @@ struct TitoActividadEnVivo: Widget {
             .padding(16)
             .activityBackgroundTint(Color.black.opacity(0.85))
             .activitySystemActionForegroundColor(.white)
+            .widgetURL(URL(string: "tito://escuchar"))
         } dynamicIsland: { context in
             DynamicIsland {
                 // Isla expandida (al mantenerla presionada o cuando llega un aviso)
                 DynamicIslandExpandedRegion(.leading) {
                     CaraTito(estado: context.state.estado)
-                        .frame(width: 52, height: 52)
+                        .frame(width: 64, height: 64)
                         .padding(.leading, 4)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
@@ -78,6 +79,7 @@ struct TitoActividadEnVivo: Widget {
                 CaraTito(estado: context.state.estado)
                     .frame(width: 22, height: 22)
             }
+            .widgetURL(URL(string: "tito://escuchar"))
             .keylineTint(TitoColor.de(context.state.estado))
         }
     }
