@@ -14,6 +14,12 @@ jobs:
       - name: Instalar XcodeGen
         run: brew install xcodegen
 
+      - name: Dibujar el icono de Tito
+        run: |
+          python3 -m venv /tmp/venv
+          /tmp/venv/bin/pip install --quiet pillow
+          /tmp/venv/bin/python herramientas/icono.py
+
       - name: Crear el proyecto de Xcode
         run: xcodegen generate
 
