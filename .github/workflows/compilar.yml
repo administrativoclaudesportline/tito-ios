@@ -1,0 +1,43 @@
+name: Compilar Tito
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  compilar:
+    runs-on: macos-15
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@v4
+
+      - name: Instalar XcodeGen
+        run: brew install xcodegen
+
+      - name: Crear el proyecto de Xcode
+        run: xcodegen generate
+
+      - name: Compilar (sin firmar; Sideloadly la firma con tu Apple ID)
+        run: |
+          if ! xcodebuild -project Tito.xcodeproj -target Tito -configuration Release -sdk iphoneos \
+               CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build > compilacion.log 2>&1; then
+            echo "===== ERRORES ====="
+            grep -E "error:" -A 3 compilacion.log | head -n 120
+            echo "===== FINAL DEL REGISTRO ====="
+            tail -n 40 compilacion.log
+            exit 1
+          fi
+          test -d build/Release-iphoneos/Tito.app
+          ls build/Release-iphoneos/Tito.app/PlugIns
+
+      - name: Empaquetar Tito.ipa
+        run: |
+          mkdir -p Payload
+          cp -R build/Release-iphoneos/Tito.app Payload/
+          zip -qr Tito.ipa Payload
+
+      - name: Guardar Tito.ipa para descargar
+        uses: actions/upload-artifact@v4
+        with:
+          name: Tito-ipa
+          path: Tito.ipa
