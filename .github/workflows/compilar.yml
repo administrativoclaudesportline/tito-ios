@@ -34,6 +34,8 @@ jobs:
             exit 1
           fi
           test -d build/Release-iphoneos/Tito.app
+          echo "===== Info.plist ====="
+          plutil -p build/Release-iphoneos/Tito.app/Info.plist
           ls build/Release-iphoneos/Tito.app/PlugIns
 
       - name: Empaquetar Tito.ipa
