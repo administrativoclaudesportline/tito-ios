@@ -24,6 +24,48 @@ struct Orden: Codable {
     var progreso: Double?
 }
 
+/// Un archivo encontrado en el PC.
+struct ArchivoPC: Codable, Identifiable, Hashable {
+    var nombre: String
+    var ruta: String
+    var carpeta: String
+    var tamano: Int
+    var fecha: String
+    var id: String { ruta }
+
+    var tamanoTexto: String {
+        ByteCountFormatter.string(fromByteCount: Int64(tamano), countStyle: .file)
+    }
+
+    var icono: String {
+        let n = nombre.lowercased()
+        if n.hasSuffix(".xlsx") || n.hasSuffix(".xls") || n.hasSuffix(".xlsm") || n.hasSuffix(".csv") { return "tablecells" }
+        if n.hasSuffix(".pdf") { return "doc.richtext" }
+        if n.hasSuffix(".docx") || n.hasSuffix(".doc") { return "doc.text" }
+        if n.hasSuffix(".jpg") || n.hasSuffix(".jpeg") || n.hasSuffix(".png") || n.hasSuffix(".heic") { return "photo" }
+        if n.hasSuffix(".pbix") || n.hasSuffix(".pbip") { return "chart.bar.xaxis" }
+        if n.hasSuffix(".zip") { return "doc.zipper" }
+        return "doc"
+    }
+}
+
+struct PedidoBusqueda: Codable {
+    var estado: String
+    var mensaje: String?
+    var resultado: [ArchivoPC]?
+}
+
+struct InfoArchivo: Codable {
+    var nombre: String
+    var tamano: Int
+}
+
+struct PedidoArchivo: Codable {
+    var estado: String
+    var mensaje: String?
+    var resultado: InfoArchivo?
+}
+
 enum ErrorPuente: LocalizedError {
     case sinConfigurar
     case servidor(Int)
@@ -74,6 +116,21 @@ struct Puente {
         }
         return try JSONDecoder().decode(T.self, from: datos)
     }
+
+    /// Descarga los bytes de un archivo que el PC subió al puente.
+    func descargar(_ id: Int) async throws -> Data? {
+        var base = url
+        while base.hasSuffix("/") { base.removeLast() }
+        guard let direccion = URL(string: base + "/descarga/\(id)") else { throw ErrorPuente.sinConfigurar }
+        var req = URLRequest(url: direccion, timeoutInterval: 120)
+        req.setValue(token, forHTTPHeaderField: "x-tito-token")
+        let (datos, respuesta) = try await URLSession.shared.data(for: req)
+        if let http = respuesta as? HTTPURLResponse {
+            if http.statusCode == 404 { return nil }
+            if !(200..<300).contains(http.statusCode) { throw ErrorPuente.servidor(http.statusCode) }
+        }
+        return datos
+    }
 }
 
 /// Busca la tarea que mejor coincide con lo que dijo Rafa.
@@ -104,6 +161,13 @@ enum Interprete {
             }
         }
         return p / (1 + Double(objetivo.count) * 0.1)
+    }
+
+    /// ¿Rafa está pidiendo un archivo? ("búscame el archivo…", "pásame el excel…")
+    static func esBusqueda(_ texto: String) -> Bool {
+        let base = texto.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "es"))
+        let claves = ["busca", "encuentra", "pasame", "mandame", "enviame", "traeme", "archivo", "documento"]
+        return claves.contains { base.contains($0) }
     }
 
     static func mejor(para texto: String, en tareas: [TareaPC]) -> TareaPC? {
